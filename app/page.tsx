@@ -1,435 +1,409 @@
-"use client";
-import { useState, useRef, useEffect } from "react";
+'use client';
+
+import { useState, useRef, useEffect } from 'react';
 
 interface Message {
-  role: "user" | "assistant";
+  role: 'user' | 'assistant';
   content: string;
 }
 
-const DATABASE_TYPES = [
-  "PostgreSQL",
-  "MySQL",
-  "SQL Server",
-  "Oracle",
-  "BigQuery",
-];
-
-// Function to extract table names and columns from schema
-function extractTablesFromSchema(schema: string): {
-  tableName: string;
-  columns: string[];
-}[] {
-  const tables: { tableName: string; columns: string[] }[] = [];
-  
-  // Match all CREATE TABLE statements
-  const tableRegex =
-    /CREATE\s+TABLE\s+(\w+)\s*\(([\s\S]*?)\);/gi;
-  let match;
-
-  while ((match = tableRegex.exec(schema)) !== null) {
-    const tableName = match[1];
-    const tableContent = match[2];
-
-    // Extract column names (first word before space or parenthesis)
-    const columnRegex = /(\w+)\s+(?:INT|VARCHAR|DECIMAL|DATE|TEXT)/gi;
-    const columns: string[] = [];
-    let colMatch;
-
-    while ((colMatch = columnRegex.exec(tableContent)) !== null) {
-      columns.push(colMatch[1]);
-    }
-
-    if (columns.length > 0) {
-      tables.push({ tableName, columns });
-    }
-  }
-
-  return tables;
-}
-
-// Function to generate smart example questions based on schema
-function generateExampleQuestions(schema: string): string[] {
-  const tables = extractTablesFromSchema(schema);
-
-  if (tables.length === 0) {
-    return [
-      "Get all records from the main table",
-      "Show top 10 records sorted by ID",
-      "Find records matching specific criteria",
-      "Calculate summary statistics",
-    ];
-  }
-
-  const questions: string[] = [];
-
-  // Generate questions based on detected tables
-  if (tables.length >= 1) {
-    const firstTable = tables[0];
-    questions.push(
-      `Get all ${firstTable.tableName} records`
-    );
-
-    if (firstTable.columns.includes("salary") ||
-        firstTable.columns.includes("Salary") ||
-        firstTable.columns.includes("amount") ||
-        firstTable.columns.includes("Amount")) {
-      questions.push(
-        `Show top 10 ${firstTable.tableName} by highest salary`
-      );
-    }
-
-    if (
-      firstTable.columns.includes("name") ||
-      firstTable.columns.includes("Name")
-    ) {
-      questions.push(
-        `Search ${firstTable.tableName} by name`
-      );
-    }
-  }
-
-  if (tables.length >= 2) {
-    const table1 = tables[0].tableName;
-    const table2 = tables[1].tableName;
-    questions.push(
-      `Get ${table1} with their ${table2} details`
-    );
-  }
-
-  if (tables.length >= 3) {
-    questions.push(
-      `Join multiple tables and show related records`
-    );
-  }
-
-  // Ensure we always have 4 suggestions
-  while (questions.length < 4) {
-    questions.push(
-      `Get filtered ${tables[0]?.tableName || "data"} with conditions`
-    );
-  }
-
-  return questions.slice(0, 4);
+interface ChatSession {
+  id: string;
+  name: string;
+  messages: Message[];
+  schema: string;
+  databaseType: string;
+  createdAt: string;
 }
 
 export default function Home() {
-  const [schema, setSchema] = useState("");
-  const [databaseType, setDatabaseType] = useState("PostgreSQL");
+  // Schema & Database
+  const [schema, setSchema] = useState('');
+  const [databaseType, setDatabaseType] = useState('PostgreSQL');
+  const [showChat, setShowChat] = useState(false);
+
+  // Chat
   const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [schemaSubmitted, setSchemaSubmitted] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [exampleQuestions, setExampleQuestions] = useState<string[]>([
-    "Get all records",
-    "Show top records",
-    "Filter by criteria",
-    "Calculate summary",
-  ]);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Auto-scroll
+  // Chat History
+  const [chatHistory, setChatHistory] = useState<ChatSession[]>([]);
+  const [currentChatId, setCurrentChatId] = useState<string | null>(null);
+
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // Load chat history from localStorage
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+    const saved = localStorage.getItem('chatHistory');
+    if (saved) {
+      setChatHistory(JSON.parse(saved));
+    }
+  }, []);
 
-  async function handleSchemaSubmit() {
+  // Save chat history to localStorage
+  useEffect(() => {
+    if (chatHistory.length > 0) {
+      localStorage.setItem('chatHistory', JSON.stringify(chatHistory));
+    }
+  }, [chatHistory]);
+
+  // Auto scroll to bottom
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // Handle Schema Upload
+  const handleSchemaSubmit = () => {
     if (!schema.trim()) {
-      alert("Please paste your schema");
+      alert('Please paste your schema');
       return;
     }
-    // Generate dynamic example questions based on schema
-    const dynamicQuestions = generateExampleQuestions(schema);
-    setExampleQuestions(dynamicQuestions);
-    setSchemaSubmitted(true);
-  }
 
-  async function sendMessage() {
-    if (!input.trim() || loading || !schemaSubmitted) return;
+    const newChatId = Date.now().toString();
+    const newChat: ChatSession = {
+      id: newChatId,
+      name: `Chat - ${new Date().toLocaleDateString()}`,
+      messages: [],
+      schema: schema,
+      databaseType: databaseType,
+      createdAt: new Date().toISOString(),
+    };
 
-    const userMessage: Message = { role: "user", content: input };
-    const newMessages = [...messages, userMessage];
-    setMessages(newMessages);
-    setInput("");
+    setChatHistory([newChat, ...chatHistory]);
+    setCurrentChatId(newChatId);
+    setMessages([]);
+    setShowChat(true);
+  };
+
+  // Load old chat
+  const loadChat = (chatId: string) => {
+    const chat = chatHistory.find(c => c.id === chatId);
+    if (chat) {
+      setCurrentChatId(chatId);
+      setMessages(chat.messages);
+      setSchema(chat.schema);
+      setDatabaseType(chat.databaseType);
+      setShowChat(true);
+    }
+  };
+
+  // Delete chat
+  const deleteChat = (chatId: string) => {
+    setChatHistory(chatHistory.filter(c => c.id !== chatId));
+    if (currentChatId === chatId) {
+      setShowChat(false);
+      setMessages([]);
+      setSchema('');
+      setCurrentChatId(null);
+    }
+  };
+
+  // New Chat - Same schema, clear messages
+  const handleNewChat = () => {
+    const newChatId = Date.now().toString();
+    const newChat: ChatSession = {
+      id: newChatId,
+      name: `Chat - ${new Date().toLocaleDateString()}`,
+      messages: [],
+      schema: schema,
+      databaseType: databaseType,
+      createdAt: new Date().toISOString(),
+    };
+
+    setChatHistory([newChat, ...chatHistory]);
+    setCurrentChatId(newChatId);
+    setMessages([]);
+    // Stays in chat, just clears messages
+  };
+
+  // Change Schema - Go back to upload screen
+  const handleChangeSchema = () => {
+    setShowChat(false);
+    setMessages([]);
+    setCurrentChatId(null);
+  };
+
+  // New Page - Complete fresh start
+  const handleNewPage = () => {
+    setShowChat(false);
+    setMessages([]);
+    setSchema('');
+    setDatabaseType('PostgreSQL');
+    setCurrentChatId(null);
+    setInput('');
+  };
+
+  // Handle Send Message
+  const handleSendMessage = async () => {
+    if (!input.trim()) return;
+
+    const userMessage = input;
+    setInput('');
+    setMessages(prev => [...prev, { role: 'user', content: userMessage }]);
     setLoading(true);
 
     try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const response = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: newMessages,
-          schema,
-          databaseType,
+          messages: [...messages, { role: 'user', content: userMessage }],
+          schema: schema,
+          databaseType: databaseType,
         }),
       });
 
-      const data = await res.json();
+      const data = await response.json();
+      const aiMessage = data.reply;
 
-      if (data.error) {
-        setMessages([
-          ...newMessages,
-          {
-            role: "assistant",
-            content: `Error: ${data.error}`,
-          },
-        ]);
-      } else {
-        setMessages([
-          ...newMessages,
-          {
-            role: "assistant",
-            content: data.reply,
-          },
-        ]);
-      }
-    } catch (err) {
-      setMessages([
-        ...newMessages,
-        {
-          role: "assistant",
-          content: "Connection error. Try again.",
-        },
+      setMessages(prev => [...prev, { role: 'assistant', content: aiMessage }]);
+
+      // Update chat in history
+      setChatHistory(
+        chatHistory.map(chat =>
+          chat.id === currentChatId
+            ? {
+                ...chat,
+                messages: [
+                  ...chat.messages,
+                  { role: 'user', content: userMessage },
+                  { role: 'assistant', content: aiMessage },
+                ],
+              }
+            : chat
+        )
+      );
+    } catch (error) {
+      console.error('Error:', error);
+      setMessages(prev => [
+        ...prev,
+        { role: 'assistant', content: 'Error: Could not generate query. Please try again.' },
       ]);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
-  }
-
-  async function copyToClipboard(text: string) {
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
-  if (!schemaSubmitted) {
-    return (
-      <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-50 p-4 sm:p-8">
-        <div className="max-w-2xl mx-auto">
-          <div className="text-center mb-8">
-            <h1 className="text-4xl sm:text-5xl font-bold mb-2 text-gray-900">
-              SQL Query Generator
-            </h1>
-            <p className="text-gray-600 text-lg">
-              Ask questions in plain English, get SQL queries back
-            </p>
-          </div>
-
-          <div className="bg-white rounded-2xl shadow-lg p-6 sm:p-8 border border-gray-200">
-            <div className="mb-6">
-              <label className="block text-sm font-semibold text-gray-900 mb-3">
-                Choose Your Database Type
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {DATABASE_TYPES.map((db) => (
-                  <button
-                    key={db}
-                    onClick={() => setDatabaseType(db)}
-                    className={`px-3 py-2 rounded-lg font-medium text-sm transition ${
-                      databaseType === db
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                    }`}
-                  >
-                    {db}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <label className="block text-sm font-semibold text-gray-900 mb-3">
-                Paste Your Database Schema
-              </label>
-              <p className="text-xs text-gray-500 mb-2">
-                Paste your CREATE TABLE statements here
-              </p>
-              <textarea
-                value={schema}
-                onChange={(e) => setSchema(e.target.value)}
-                placeholder={`Example:
-CREATE TABLE customers (
-  customer_id INT PRIMARY KEY,
-  name VARCHAR(100),
-  country VARCHAR(50),
-  email VARCHAR(100)
-);
-
-CREATE TABLE orders (
-  order_id INT PRIMARY KEY,
-  customer_id INT,
-  amount DECIMAL(10,2),
-  date DATE
-);`}
-                className="w-full p-4 border-2 border-gray-300 rounded-lg h-64 font-mono text-sm focus:outline-none focus:border-blue-500 resize-none"
-              />
-            </div>
-
-            <button
-              onClick={handleSchemaSubmit}
-              className="w-full bg-gradient-to-r from-blue-600 to-indigo-600 text-white py-3 rounded-lg font-semibold hover:from-blue-700 hover:to-indigo-700 transition"
-            >
-              Load Schema & Start Chatting
-            </button>
-
-            <div className="mt-8 p-4 bg-blue-50 rounded-lg border border-blue-200">
-              <p className="text-xs font-semibold text-blue-900 mb-2">
-                💡 EXAMPLE SCHEMA
-              </p>
-              <code className="text-xs text-blue-800 whitespace-pre-wrap">
-{`CREATE TABLE customers (
-  id INT PRIMARY KEY,
-  name VARCHAR(100),
-  country VARCHAR(50),
-  total_spent DECIMAL(10,2)
-);
-
-CREATE TABLE orders (
-  id INT PRIMARY KEY,
-  customer_id INT,
-  amount DECIMAL(10,2)
-);`}
-              </code>
-            </div>
-          </div>
-        </div>
-      </main>
-    );
-  }
+  };
 
   return (
-    <main className="flex flex-col h-screen bg-gradient-to-br from-blue-50 to-indigo-50">
-      {/* Header */}
-      <header className="border-b bg-white p-4 flex items-center justify-between shadow-sm">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">
-            SQL Query Generator
-          </h1>
-          <p className="text-xs text-gray-500">
-            Database: {databaseType}
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            setSchemaSubmitted(false);
-            setInput("");
-          }}
-          className="text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg transition"
-        >
-          Change Schema
-        </button>
-      </header>
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+      {!showChat ? (
+        // ==================== UPLOAD SCREEN ====================
+        <div className="flex items-center justify-center min-h-screen px-4">
+          <div className="bg-white rounded-lg shadow-lg p-8 max-w-2xl w-full">
+            <h1 className="text-4xl font-bold text-gray-800 mb-2">SQL Query Generator</h1>
+            <p className="text-gray-600 mb-8">Ask questions in plain English, get SQL queries back</p>
 
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="max-w-3xl mx-auto space-y-4">
-          {messages.length === 0 && (
-            <div className="text-center py-12">
-              <div className="text-5xl mb-4">📊</div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-4">
-                What SQL queries do you need?
-              </h2>
-              <p className="text-gray-600 mb-8 max-w-lg mx-auto">
-                Ask me anything about your database. I'll generate the exact
-                SQL query you need in your chosen dialect.
-              </p>
-              <div className="grid sm:grid-cols-2 gap-3 max-w-2xl mx-auto">
-                {exampleQuestions.map((q, i) => (
-                  <button
-                    key={i}
-                    onClick={() => setInput(q)}
-                    className="text-left text-sm p-3 bg-white border-2 border-gray-200 rounded-lg hover:border-blue-400 hover:shadow-sm transition"
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {messages.map((msg, i) => (
-            <div
-              key={i}
-              className={`flex ${
-                msg.role === "user" ? "justify-end" : "justify-start"
-              }`}
-            >
-              <div
-                className={`max-w-2xl px-4 py-3 rounded-2xl ${
-                  msg.role === "user"
-                    ? "bg-blue-600 text-white"
-                    : "bg-white border-2 border-gray-200 shadow-sm"
-                }`}
-              >
-                <div className="text-sm whitespace-pre-wrap leading-relaxed font-mono">
-                  {msg.content}
+            <div className="space-y-6">
+              {/* Database Type Selection */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-3">
+                  Choose Your Database Type
+                </label>
+                <div className="flex gap-2 flex-wrap">
+                  {['PostgreSQL', 'MySQL', 'SQL Server', 'Oracle', 'BigQuery'].map(db => (
+                    <button
+                      key={db}
+                      onClick={() => setDatabaseType(db)}
+                      className={`px-4 py-2 rounded-lg font-medium transition ${
+                        databaseType === db
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                      }`}
+                    >
+                      {db}
+                    </button>
+                  ))}
                 </div>
-                {msg.role === "assistant" && msg.content.startsWith("SELECT") && (
-                  <button
-                    onClick={() => copyToClipboard(msg.content)}
-                    className="mt-2 text-xs bg-gray-200 hover:bg-gray-300 text-gray-800 px-2 py-1 rounded"
-                  >
-                    {copied ? "✓ Copied!" : "Copy Query"}
-                  </button>
+              </div>
+
+              {/* Schema Input */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Paste Your Database Schema
+                </label>
+                <textarea
+                  value={schema}
+                  onChange={(e) => setSchema(e.target.value)}
+                  placeholder="CREATE TABLE employees (
+  id INT PRIMARY KEY,
+  name VARCHAR(100),
+  salary DECIMAL(10,2)
+);
+
+CREATE TABLE departments (
+  id INT PRIMARY KEY,
+  name VARCHAR(100)
+);"
+                  className="w-full h-48 p-3 border-2 border-gray-300 rounded-lg font-mono text-sm focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Submit Button */}
+              <button
+                onClick={handleSchemaSubmit}
+                className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 transition"
+              >
+                Load Schema & Start Chatting
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        // ==================== CHAT SCREEN ====================
+        <div className="flex h-screen">
+          {/* ========== LEFT PANEL - SCHEMA ========== */}
+          <div className="w-1/3 bg-white border-r border-gray-300 p-6 overflow-y-auto flex flex-col">
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Schema</h2>
+
+            {/* Database Type Selector */}
+            <div className="mb-6">
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                Database Type
+              </label>
+              <select
+                value={databaseType}
+                onChange={(e) => setDatabaseType(e.target.value)}
+                className="w-full p-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none"
+              >
+                {['PostgreSQL', 'MySQL', 'SQL Server', 'Oracle', 'BigQuery'].map(db => (
+                  <option key={db} value={db}>
+                    {db}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Schema Display */}
+            <div className="bg-gray-50 p-4 rounded-lg mb-6 flex-1 overflow-y-auto border border-gray-200">
+              <p className="text-xs font-semibold text-gray-600 mb-2 uppercase">Current Schema:</p>
+              <pre className="text-xs text-gray-700 whitespace-pre-wrap break-words font-mono leading-relaxed">
+                {schema || '(No schema loaded)'}
+              </pre>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="space-y-2">
+              <button
+                onClick={handleNewChat}
+                className="w-full bg-green-500 text-white py-2 rounded-lg font-semibold hover:bg-green-600 transition"
+              >
+                New Chat
+              </button>
+              <button
+                onClick={handleChangeSchema}
+                className="w-full bg-orange-500 text-white py-2 rounded-lg font-semibold hover:bg-orange-600 transition"
+              >
+                Change Schema
+              </button>
+              <button
+                onClick={handleNewPage}
+                className="w-full bg-purple-500 text-white py-2 rounded-lg font-semibold hover:bg-purple-600 transition"
+              >
+                New Page
+              </button>
+            </div>
+          </div>
+
+          {/* ========== RIGHT PANEL - CHAT ========== */}
+          <div className="w-2/3 flex flex-col bg-gray-50">
+            {/* ===== TOP - CHAT HISTORY ===== */}
+            <div className="bg-white border-b border-gray-300 p-4 max-h-24 overflow-y-auto">
+              <p className="text-xs font-semibold text-gray-600 mb-2 uppercase">Chat History:</p>
+              <div className="flex gap-2 overflow-x-auto">
+                {chatHistory.length === 0 ? (
+                  <p className="text-xs text-gray-500">No chats yet</p>
+                ) : (
+                  chatHistory.map(chat => (
+                    <div
+                      key={chat.id}
+                      className={`flex items-center gap-2 px-3 py-1 rounded-lg cursor-pointer transition whitespace-nowrap ${
+                        currentChatId === chat.id
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                      }`}
+                    >
+                      <span
+                        onClick={() => loadChat(chat.id)}
+                        className="text-xs"
+                      >
+                        {chat.name}
+                      </span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteChat(chat.id);
+                        }}
+                        className="text-xs hover:text-red-500 ml-1"
+                        title="Delete chat"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))
                 )}
               </div>
             </div>
-          ))}
 
-          {loading && (
-            <div className="flex justify-start">
-              <div className="max-w-2xl px-4 py-3 rounded-2xl bg-white border-2 border-gray-200">
-                <div className="flex gap-2">
-                  <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></span>
-                  <span
-                    className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                    style={{ animationDelay: "0.15s" }}
-                  ></span>
-                  <span
-                    className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"
-                    style={{ animationDelay: "0.3s" }}
-                  ></span>
+            {/* ===== MIDDLE - MESSAGES ===== */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {messages.length === 0 ? (
+                <div className="text-center text-gray-500 mt-8">
+                  <p className="text-lg font-semibold">Start chatting!</p>
+                  <p className="text-sm mt-2">Ask questions about your database</p>
+                  <p className="text-xs mt-3 text-gray-400">
+                    Example: "Get all employees from HR department"
+                  </p>
                 </div>
+              ) : (
+                messages.map((msg, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-md px-4 py-2 rounded-lg ${
+                        msg.role === 'user'
+                          ? 'bg-blue-600 text-white rounded-br-none'
+                          : 'bg-white text-gray-800 border border-gray-300 rounded-bl-none'
+                      }`}
+                    >
+                      <p className="text-sm whitespace-pre-wrap break-words">{msg.content}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* ===== BOTTOM - INPUT ===== */}
+            <div className="bg-white border-t border-gray-300 p-4">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyPress={(e) => {
+                    if (e.key === 'Enter' && !loading) {
+                      handleSendMessage();
+                    }
+                  }}
+                  placeholder="Ask me anything about your database..."
+                  className="flex-1 p-3 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none"
+                  disabled={loading}
+                />
+                <button
+                  onClick={handleSendMessage}
+                  disabled={loading}
+                  className="bg-blue-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-blue-700 transition disabled:opacity-50"
+                >
+                  {loading ? '...' : 'Send'}
+                </button>
               </div>
             </div>
-          )}
-
-          <div ref={messagesEndRef} />
-        </div>
-      </div>
-
-      {/* Input */}
-      <div className="border-t bg-white p-4 sm:p-6 shadow-lg">
-        <div className="max-w-3xl mx-auto">
-          <div className="flex gap-3 items-end">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask me anything about your database..."
-              className="flex-1 p-4 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 resize-none text-sm"
-              rows={2}
-              disabled={loading}
-            />
-            <button
-              onClick={sendMessage}
-              disabled={loading || !input.trim()}
-              className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-6 py-4 rounded-lg font-semibold transition self-end"
-            >
-              Send
-            </button>
           </div>
-          <p className="text-xs text-gray-500 text-center mt-3">
-            Powered by Claude AI
-          </p>
         </div>
-      </div>
-    </main>
+      )}
+    </div>
   );
 }
